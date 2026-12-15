@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>VanishCam Mobile</title>
+<meta name="claude:search" content="A phone camera page that makes you vanish on video. Capture an empty background, then tap Vanish to dissolve or break into particles. Dark theme, big buttons. Similar to an invisibility cloak webcam effect.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#fff;--fg:#111;--card:#e9e9f0;--ac:#6d28d9;--acfg:#fff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b0b10;--fg:#f2f2f5;--card:#1d1d28;--ac:#8b5cf6}}
+:root[data-theme="dark"]{--bg:#0b0b10;--fg:#f2f2f5;--card:#1d1d28;--ac:#8b5cf6}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;display:flex;flex-direction:column;gap:8px;padding:8px;box-sizing:border-box}
+#s{text-align:center;font-size:14px;min-height:20px}
+canvas{flex:1;min-height:0;width:100%;object-fit:contain;background:#000;border-radius:12px}
+.row{display:flex;gap:8px}
+button{flex:1;padding:14px 8px;font-size:16px;border:0;border-radius:12px;background:var(--card);color:var(--fg)}
+button.on,button.go{background:var(--ac);color:var(--acfg)}
+</style>
+</head>
+<body>
+<div id="s">Tap “Start camera” to begin.</div>
+<canvas id="c" width="400" height="300"></canvas>
+<div class="row"><button id="start" class="go">Start camera</button><button id="cap">Capture background</button></div>
+<div class="row"><button id="m1" class="on">Dissolve</button><button id="m2">Particles</button></div>
+<div class="row"><button id="van" class="go">Vanish</button><button id="ret">Reappear</button></div>
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('c'),ctx=cv.getContext('2d',{willReadFrequently:true});
+const off=document.createElement('canvas'),octx=off.getContext('2d',{willReadFrequently:true});
+const vid=document.createElement('video');vid.playsInline=true;vid.muted=true;
+const B=6;
+let w=0,h=0,N=0,bg=null,last=null,state='live',t0=0,mode='normal',capUntil=0;
+let noise,mask,m2,smask,delay,parts=[];
+const say=t=>$('s').textContent=t;
+
+$('start').onclick=async()=>{
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
+    vid.srcObject=st;await vid.play();
+    w=400;h=Math.round(w*vid.videoHeight/vid.videoWidth);N=w*h;
+    cv.width=off.width=w;cv.height=off.height=h;
+    noise=new Float32Array(N);mask=new Uint8Array(N);m2=new Uint8Array(N);smask=new Uint8Array(N);
+    const bw=Math.ceil(w/3),bn=Array.from({length:bw*Math.ceil(h/3)},Math.random);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++)noise[y*w+x]=bn[(y/3|0)*bw+(x/3|0)];
+    say('Camera on. Tap “Capture background”, then step out of frame.');
+    requestAnimationFrame(frame);
+  }catch(e){say('Camera unavailable: '+e.message)}
+};
+$('cap').onclick=()=>{if(!w)return say('Start the camera first.');capUntil=performance.now()+4000;state='live'};
+$('m1').onclick=()=>{mode='normal';$('m1').className='on';$('m2').className=''};
+$('m2').onclick=()=>{mode='particles';$('m2').className='on';$('m1').className=''};
+$('van').onclick=vanish;$('ret').onclick=reappear;cv.onclick=()=>state==='gone'?reappear():vanish();
+
+function vanish(){
+  if(!bg)return say('Capture the background first.');
+  if(state!=='live')return;
+  t0=performance.now();
+  if(mode==='normal'){state='dissolve';return}
+  computeMask(last.data,bg.data);smask.set(m2);parts=[];
+  const bw=Math.ceil(w/B),bh=Math.ceil(h/B);delay=new Float32Array(bw*bh);
+  for(let by=0;by<bh;by++)for(let bx=0;bx<bw;bx++){
+    const d=(bx*B/w)*0.8+Math.random()*0.3;delay[by*bw+bx]=d;
+    const x=bx*B,y=by*B,i=Math.min(y+B/2|0,h-1)*w+Math.min(x+B/2|0,w-1);
+    if(smask[i]){const j=i*4,c=last.data;
+      parts.push({x,y,d,vx:60+Math.random()*140,vy:(Math.random()-.5)*50,s:B*(.6+Math.random()*.7),c:`rgb(${c[j]},${c[j+1]},${c[j+2]})`})}
+  }
+  state='particles';
+}
+function reappear(){if(state==='gone'){state='return';t0=performance.now()}}
+
+function computeMask(c,b){
+  for(let i=0,j=0;i<N;i++,j+=4){
+    mask[i]=(Math.abs(c[j]-b[j])+Math.abs(c[j+1]-b[j+1])+Math.abs(c[j+2]-b[j+2]))>90?1:0;
+  }
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+    const i=y*w+x;m2[i]=(mask[i]+mask[i-1]+mask[i+1]+mask[i-w]+mask[i+w])>=3?1:0;
+  }
+}
+
+function frame(){
+  requestAnimationFrame(frame);
+  if(vid.readyState<2)return;
+  const now=performance.now();
+  octx.save();octx.translate(w,0);octx.scale(-1,1);octx.drawImage(vid,0,0,w,h);octx.restore();
+  const cur=octx.getImageData(0,0,w,h),c=cur.data;last=cur;
+  if(capUntil){
+    ctx.putImageData(cur,0,0);
+    if(now>=capUntil){bg=new ImageData(new Uint8ClampedArray(c),w,h);capUntil=0;say('Background saved. Step back in and tap Vanish.')}
+    else{const n=Math.ceil((capUntil-now)/1000);say('Step out of frame… '+n);
+      ctx.fillStyle='rgba(0,0,0,.5)';ctx.font='bold 90px sans-serif';ctx.textAlign='center';ctx.fillText(n,w/2,h/2+30)}
+    return;
+  }
+  if(!bg){ctx.putImageData(cur,0,0);return}
+  const b=bg.data,el=Math.max(0,(now-t0)/1000);
+  const cp=i=>{const j=i*4;c[j]=b[j];c[j+1]=b[j+1];c[j+2]=b[j+2]};
+  if(state==='gone'){c.set(b)}
+  else if(state==='dissolve'||state==='return'){
+    computeMask(c,b);
+    const p=state==='dissolve'?Math.min(el/3.6,1):1-Math.min(el/3,1);
+    for(let i=0;i<N;i++){
+      if(!m2[i])continue;
+      const n=noise[i];
+      if(n<p)cp(i);
+      else if(n<p+.05){const j=i*4;c[j]=Math.min(255,c[j]+110);c[j+1]=Math.min(255,c[j+1]+90);c[j+2]=255}
+    }
+    if(state==='dissolve'&&el>=3.6)state='gone';
+    if(state==='return'&&el>=3)state='live';
+  }else if(state==='particles'){
+    const bw=Math.ceil(w/B);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=y*w+x;
+      if(smask[i]&&el>delay[(y/B|0)*bw+(x/B|0)])cp(i);
+    }
+  }
+  ctx.putImageData(cur,0,0);
+  if(state==='particles'){
+    for(const p of parts){
+      const t=el-p.d;if(t<0||t>1.3)continue;
+      ctx.globalAlpha=1-t/1.3;ctx.fillStyle=p.c;
+      ctx.fillRect(p.x+p.vx*t,p.y+p.vy*t,p.s,p.s);
+    }
+    ctx.globalAlpha=1;
+    if(el>2.4)state='gone';
+  }
+}
+</script>
+</body>
+</html>
